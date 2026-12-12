@@ -9,7 +9,7 @@
 
 ### src module
 
-- This module contains files versioned by the name `nano_vX.ino` where the greates number means the newest version (yes I know its not the best versioning, can be replaced by tags in the future if it will make sense). The code was written in C++ and was aimed to work on Atmega328PU used on [Arduino Nano](https://docs.arduino.cc/hardware/nano/), on which it was developed.
+See the [firmware guide](src/README.md) to choose one of the three Arduino Nano sketches and run the host tests. Review the [power supply notes](hw/README.md#connection-diagram) before connecting hardware.
 
 ### hw module
 
@@ -17,4 +17,4 @@
 
 ## License
 
-This project is licensed under the MIT License. See the [LICENSE](LICENSE) file for details.
+See the [LICENSE](LICENSE) file for the project license.
