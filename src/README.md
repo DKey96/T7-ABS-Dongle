@@ -1,50 +1,32 @@
-# Software side of the project
+# Arduino Nano firmware
 
-## Prerequisites
+## Choose one sketch
 
-- Install the [Arduino IDE](https://www.arduino.cc/en/software) on your computer.
-- Connect your Arduino Nano to the computer via a USB cable.
+Each file is a complete program. Copy only the chosen file into a folder with the same name as the file without `.ino`. For example, use `euro5_mono/euro5_mono.ino`.
 
-## Steps to Upload Code
+| Variant | File |
+| --- | --- |
+| Euro 4 monochrome | [abs_dongele_sw_tenere_EURO_4_monochromatic.ino](abs_dongele_sw_tenere_EURO_4_monochromatic.ino) |
+| Euro 5 monochrome | [euro5_mono.ino](euro5_mono.ino) |
+| Euro 5 TFT | [abs_dongle_sw_tenere_EURO_5_lcd.ino](abs_dongle_sw_tenere_EURO_5_lcd.ino) |
 
-1. **Open Arduino IDE:**
-   Launch the Arduino IDE on your computer.
+Compatibility with the [2021 US model](https://github.com/DKey96/T7-ABS-Dongle/issues/17) is unconfirmed. Review the [power supply notes](../hw/README.md#connection-diagram) before connecting hardware.
 
-2. **Write or Open Your Code:**
+## Build and upload
 
-   - If you're writing a new program, write the code in the main window.
-   - If you already have a program, open it by going to `File > Open` and selecting your `.ino` file.
+1. Install the [Arduino IDE](https://www.arduino.cc/en/software), **Arduino AVR Boards** and [mcp_can by Cory J. Fowler](https://github.com/coryjfowler/MCP_CAN_lib). The Nano builds were checked with AVR Boards 1.8.6 and mcp_can 1.5.1.
+2. Open the selected sketch and choose **Tools > Board > Arduino AVR Boards > Arduino Nano**.
+3. In **Tools > Processor**, choose **ATmega328P** for original Nano boards bought in 2018 or later. Earlier boards use **ATmega328P (Old Bootloader)**. Third-party boards can differ. See [Arduino's processor guide](https://support.arduino.cc/hc/en-us/articles/4401874304274-Select-the-right-processor-for-Arduino-Nano).
+4. Click **Verify**. If the compiler reports multiple definitions of `setup` or `loop`, check that the sketch folder contains only one program.
+5. Connect the Nano over USB, select its port under **Tools > Port**, then click **Upload**. If the port is missing, check the USB data cable. For a sync error, check the processor and bootloader selection.
+6. Open **Tools > Serial Monitor** at **115200 baud** to read the diagnostics.
 
-3. **Select Your Arduino Nano Board:**
+## World Raid restart diagnostics
 
-   - Go to `Tools > Board` and select **Arduino Nano** from the list.
+The [2022 World Raid kill-switch issue](https://github.com/DKey96/T7-ABS-Dongle/issues/12) remains unverified. The TFT sketch only saves recognized modes. It still honors an ABS-on report (`0x01`), including during restart. The transmit count describes what the CAN library returned. It cannot confirm which mode the ECU selected.
 
-4. **Select the Correct Processor:**
+For a restart report, capture the serial log from mode selection through restart. Include the bike model, firmware revision, saved byte, send counts and timestamped status changes. If available, include a time-aligned CAN trace of `0x268`, `0x226` and `0x2A0` with frame lengths and payloads. The serial log can miss frames during delays.
 
-   - Go to `Tools > Processor` and select the appropriate option based on your board version:
-     - For older Nano models (pre-2018), choose **ATmega328P**.
-     - For newer models, choose **ATmega328P (Old Bootloader)**.
-   - If you’re unsure, try one option, and if you encounter upload issues, switch to the other.
+## Host tests
 
-5. **Select the Correct Port:**
-
-   - Go to `Tools > Port` and select the port corresponding to your Arduino Nano. The port name may appear as `COMX` on Windows or `/dev/ttyUSBX` on Linux/Mac, where `X` is the port number.
-
-6. **Verify the Code:**
-
-   - Click the checkmark icon (✔️) on the top left of the IDE to verify the code. This will compile the code and check for errors.
-   - If the code compiles successfully, you will see a message saying "Done compiling."
-
-7. **Upload the Code:**
-
-   - Click the arrow icon (➡️) next to the checkmark or go to `Sketch > Upload`. This will upload the code to your Arduino Nano board.
-   - Wait for the "Done uploading" message in the output window of the IDE.
-
-8. **Monitor the Serial Output (Optional):**
-   - If your code includes `Serial.begin()` for serial communication, you can open the Serial Monitor by clicking the magnifying glass icon or going to `Tools > Serial Monitor`. This will allow you to view the output from the Arduino.
-
-## Troubleshooting
-
-- **Port not showing up:** Make sure the Arduino is properly connected, and check the USB cable and connection.
-- **Upload Error (`avrdude: stk500_getsync()`):** Switch the `Processor` setting to **ATmega328P (Old Bootloader)** and try uploading again.
-- **Error during upload:** Ensure you selected the correct board, processor, and port in the `Tools` menu. If you still have issues, try resetting the Arduino and restarting the Arduino IDE.
+Run `python3 -m unittest discover -s tests -v` from the repository root with Python 3 and Clang++ or G++. The harness runs each sketch with simulated CAN, time and EEPROM. It does not validate the bike's behavior.

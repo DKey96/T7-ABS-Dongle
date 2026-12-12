@@ -6,6 +6,7 @@
 #define CAN_CS_PIN 10
 
 MCP_CAN CAN(CAN_CS_PIN);
+bool canReady = false;
 
 const unsigned long canId = 0x2A0;
 const unsigned long absId = 0x268;    // ABS ECU ID
@@ -15,7 +16,7 @@ const int eepromAddress = 0;
 
 const byte absOnMsg[6] = {0x00, 0x01, 0x00, 0x00, 0x00, 0x00};
 const byte absOffMsg[6] = {0x00, 0x01, 0x00, 0x00, 0x00, 0x1C};
-const byte buttonPressMsg[1] = {0x80}; // Button press message
+byte buttonPressMsg[1] = {0x80}; // Button press message
 
 const float delayMs = 4;
 const unsigned long initializationTimeoutMs = 10000;
@@ -30,7 +31,7 @@ bool hasAbsStateByte(byte length) {
     return length >= sizeof(lastState);
 }
 
-void sendAbsCanMessage(const byte* dataToSend, size_t length) {
+void sendAbsCanMessage(byte* dataToSend, byte length) {
     Serial.println("Sending CAN message:");
     for (byte i = 0; i < length; i++) {
         Serial.print(dataToSend[i], HEX);
@@ -78,7 +79,7 @@ void restoreLastSavedState() {
         lastState[i] = EEPROM.read(eepromAddress + i);
     }
 
-    Serial.println("Restored saved ABS state:");
+    Serial.println("Saved ABS state:");
     for (byte i : lastState) {
         Serial.print(i, HEX);
         Serial.print(" ");
@@ -87,11 +88,11 @@ void restoreLastSavedState() {
 
     if (lastState[5] == 0x1C) { // ABS OFF
         currentState = ABS_OFF;
-        Serial.println("Restored state: ABS OFF");
+        Serial.println("Requesting ABS OFF");
         sendAbsCanMessage(buttonPressMsg, 1);           // Send button press message
     } else { // Default to ABS ON
         currentState = ABS_ON;
-        Serial.println("Restored state: ABS ON");
+        Serial.println("No ABS OFF request");
     }
 
     processAbsStateChange(currentState);
@@ -114,14 +115,13 @@ void setup() {
     Serial.begin(115200);
     pinMode(CAN_INT_PIN, INPUT);
 
-    if (CAN.begin(MCP_ANY, CAN_500KBPS, MCP_8MHZ) == CAN_OK) {
-        Serial.println("MCP2515 Initialized Successfully!");
-    } else {
-        Serial.println("Error Initializing MCP2515...");
-        while (1); // Halt execution
+    if (CAN.begin(MCP_ANY, CAN_500KBPS, MCP_8MHZ) != CAN_OK ||
+        CAN.setMode(MCP_NORMAL) != CAN_OK) {
+        Serial.println("MCP2515 initialization failed. CAN disabled.");
+        return;
     }
-
-    CAN.setMode(MCP_NORMAL);
+    canReady = true;
+    Serial.println("MCP2515 Initialized Successfully!");
 
     Serial.println("Waiting for ABS initialization...");
     unsigned long waitStartedAt = millis();
@@ -141,12 +141,16 @@ void setup() {
     }
 
     if (!stateRestored) {
+        // Compare the first live status against EEPROM even without an init frame.
+        lastState[5] = EEPROM.read(eepromAddress + 5);
         Serial.println("ABS initialization timed out. Continuing to listen...");
     }
     Serial.println("Listening for CAN messages...");
 }
 
 void loop() {
+    if (!canReady) return;
+
     if (!digitalRead(CAN_INT_PIN)) {
         unsigned long rxId;
         byte len = 0;

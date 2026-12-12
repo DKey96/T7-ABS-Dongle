@@ -1,6 +1,7 @@
 import re
 import shutil
 import subprocess
+import tempfile
 import unittest
 from pathlib import Path
 
@@ -8,14 +9,11 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[1]
 SRC = ROOT / "src"
 
-EURO4 = (SRC / "abs_dongele_sw_tenere_EURO_4_monochromatic.ino").read_text()
-EURO5_MONO = (SRC / "euro5_mono.ino").read_text()
-EURO5_LCD = (SRC / "abs_dongle_sw_tenere_EURO_5_lcd.ino").read_text()
-SKETCH_PATHS = (
-    SRC / "abs_dongele_sw_tenere_EURO_4_monochromatic.ino",
-    SRC / "euro5_mono.ino",
-    SRC / "abs_dongle_sw_tenere_EURO_5_lcd.ino",
-)
+EURO4_PATH = SRC / "abs_dongele_sw_tenere_EURO_4_monochromatic.ino"
+EURO5_MONO_PATH = SRC / "euro5_mono.ino"
+TFT_PATH = SRC / "abs_dongle_sw_tenere_EURO_5_lcd.ino"
+SKETCH_PATHS = (EURO4_PATH, EURO5_MONO_PATH, TFT_PATH)
+EURO4, EURO5_MONO, EURO5_LCD = (path.read_text() for path in SKETCH_PATHS)
 
 
 class SketchSafetyTests(unittest.TestCase):
@@ -55,7 +53,8 @@ class SketchSafetyTests(unittest.TestCase):
         self.assertIn("if (rxId == absId && hasAbsStateByte(len))", EURO5_MONO)
 
         self.assertIn("if (rxId == absId && hasAbsStateByte(len))", EURO5_LCD)
-        self.assertIn("else if (rxId == absButton && len >= 1)", EURO5_LCD)
+        self.assertIn("len >= 1 && rxBuf[0] == 0x80", EURO5_LCD)
+        self.assertIn("len >= 1 && rxBuf[0] == 0x00", EURO5_LCD)
 
     def test_mono_startup_wait_is_bounded_and_not_duplicated(self):
         self.assertIn("initializationTimeoutMs", EURO5_MONO)
@@ -84,29 +83,38 @@ class SketchSafetyTests(unittest.TestCase):
         for sketch in (EURO4, EURO5_MONO, EURO5_LCD):
             self.assertIn("pinMode(CAN_INT_PIN, INPUT);", sketch)
 
-    def test_sketches_pass_host_cpp_syntax_check(self):
-        compiler = shutil.which("clang++")
+    def test_sketch_runtime(self):
+        compiler = shutil.which("clang++") or shutil.which("g++")
         if compiler is None:
-            self.skipTest("clang++ is not installed")
+            self.skipTest("A C++ compiler is required")
 
-        for sketch_path in SKETCH_PATHS:
-            result = subprocess.run(
-                [
-                    compiler,
-                    "-std=c++11",
-                    "-fsyntax-only",
-                    "-x",
-                    "c++",
-                    "-include",
-                    str(ROOT / "tests/stubs/ArduinoCompat.h"),
-                    "-I",
-                    str(ROOT / "tests/stubs"),
-                    str(sketch_path),
-                ],
-                capture_output=True,
-                text=True,
-            )
-            self.assertEqual(0, result.returncode, result.stderr)
+        with tempfile.TemporaryDirectory() as directory:
+            for sketch_path in SKETCH_PATHS:
+                self.run_sketch(compiler, directory, sketch_path)
+
+    def run_sketch(self, compiler, directory, sketch_path):
+        executable = Path(directory) / sketch_path.stem
+        is_tft = sketch_path == TFT_PATH
+        subprocess.run(
+            [
+                compiler, "-std=c++11", "-I", str(ROOT / "tests/stubs"),
+                "-include", "ArduinoCompat.h", "-include", str(sketch_path),
+                "-DTEST_TFT" if is_tft else "-DTEST_MONO",
+                str(ROOT / "tests/sketch_runtime.cpp"), "-o", str(executable),
+            ],
+            check=True,
+        )
+        scenarios = ["begin_failure", "mode_failure", "blank_eeprom"]
+        if is_tft:
+            scenarios += ["restart", "send_failure", "interrupted_press", "button_thresholds"]
+        else:
+            scenarios.append("timeout")
+        for scenario in scenarios:
+            with self.subTest(sketch=sketch_path.name, scenario=scenario):
+                result = subprocess.run(
+                    [str(executable), scenario], capture_output=True, text=True, timeout=5,
+                )
+                self.assertEqual(0, result.returncode, result.stderr)
 
 
 if __name__ == "__main__":

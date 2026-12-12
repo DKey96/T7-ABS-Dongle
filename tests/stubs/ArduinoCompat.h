@@ -2,6 +2,7 @@
 
 #include <cstddef>
 #include <cstring>
+#include <string>
 
 using byte = unsigned char;
 
@@ -13,8 +14,10 @@ const int INPUT = 0;
 
 class SerialStub {
 public:
+    std::string log;
     void begin(unsigned long) {}
     void println() {}
+    void println(const char* line) { log += line; log += '\n'; }
 
     template <typename T>
     void print(const T&) {}
@@ -32,6 +35,8 @@ public:
 static SerialStub Serial;
 
 inline void pinMode(int, int) {}
-inline int digitalRead(int) { return 1; }
-inline unsigned long millis() { return 0; }
-inline void delay(unsigned long) {}
+static bool framePending = false;
+static unsigned long nowMs = 0;
+inline int digitalRead(int) { return !framePending; }
+inline unsigned long millis() { return nowMs++; }
+inline void delay(unsigned long ms) { nowMs += ms; }

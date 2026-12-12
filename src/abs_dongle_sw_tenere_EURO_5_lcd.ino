@@ -6,6 +6,7 @@
 #define CAN_CS_PIN 10
 
 MCP_CAN CAN(CAN_CS_PIN);
+bool canReady = false;
 
 const unsigned long canId = 0x226;
 const unsigned long absId = 0x268;    // ABS ECU ID
@@ -21,15 +22,25 @@ const byte absOnMsg[dataLength] PROGMEM = {0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0
 const byte rearAbsOffMsg[dataLength] PROGMEM = {0x00, 0x00, 0x00, 0x00, 0x00, 0x01, 0x00};
 const byte absOffMsg[dataLength] PROGMEM = {0x00, 0x00, 0x00, 0x00, 0x00, 0x02, 0x00};
 
-enum AbsState { ABS_ON, ABS_OFF, REAR_ABS_OFF };
-AbsState currentState = ABS_ON;
+enum AbsState { ABS_ON, ABS_OFF, REAR_ABS_OFF, ABS_UNKNOWN };
+
+AbsState decodeAbsState(byte status) {
+    switch (status) {
+        case 0x01: return ABS_ON;
+        case 0x1B: return REAR_ABS_OFF;
+        case 0x1D: return ABS_OFF;
+        default: return ABS_UNKNOWN;
+    }
+}
 
 byte lastState[savedDataLength];
 byte canMsg[dataLength];
+byte lastObservedStatus = 0;
+bool logNextStatus = true;
 
 unsigned long buttonLastReceived = 0; // Timestamp of last button message
-int buttonMsgCounter = 0;
-bool buttonMsgSent = false;
+const byte longPressCount = 51;
+byte buttonMsgCounter = 0;
 
 byte readSavedData(byte* savedData) {
     for (int i = 0; i < savedDataLength; i++) {
@@ -44,7 +55,6 @@ bool hasAbsStateByte(byte length) {
 
 void resetButtonSequence() {
     buttonMsgCounter = 0;
-    buttonMsgSent = false;
 }
 
 void expireButtonSequenceIfNeeded() {
@@ -66,7 +76,7 @@ void updateEepromIfChanged(const byte* newData, size_t length) {
     }
 }
 
-void sendAbsCanMessage(const byte* dataToSend, size_t length) {
+void sendAbsCanMessage(byte* dataToSend, byte length) {
     Serial.println("Sending ABS message:");
     for (size_t i = 0; i < length; i++) {
         Serial.print(dataToSend[i], HEX);
@@ -74,18 +84,22 @@ void sendAbsCanMessage(const byte* dataToSend, size_t length) {
     }
     Serial.println();
 
-    bool success = false;
+    byte sent = 0;
     for (int i = 0; i < 25; i++) {
-      if (CAN.sendMsgBuf(canId, 0, length, dataToSend) == CAN_OK) {
-        success = true;
-      }
-      delay(messageInterval);
+        if (CAN.sendMsgBuf(canId, 0, length, dataToSend) == CAN_OK) {
+            ++sent;
+        }
+        delay(messageInterval);
     }
-    if (success == true){
-      Serial.println("Message sent...");
+    if (sent == 0) {
+        Serial.println("Error sending ABS request");
     } else {
-      Serial.println("Error sending message...");
+        Serial.print("ABS request frames sent: ");
+        Serial.print(sent);
+        Serial.println("/25");
     }
+    // A successful CAN send does not establish which mode the ECU selected.
+    logNextStatus = true;
 }
 
 void processAbsStateChange(AbsState state) {
@@ -99,6 +113,8 @@ void processAbsStateChange(AbsState state) {
         case ABS_OFF:
             memcpy_P(canMsg, absOffMsg, dataLength);
             break;
+        case ABS_UNKNOWN:
+            return;
     }
     sendAbsCanMessage(canMsg, dataLength);
 }
@@ -107,32 +123,27 @@ void restoreLastSavedState() {
     byte savedState = readSavedData(lastState);
     Serial.println("Saved state:");
     Serial.println(savedState, HEX);
-    switch (savedState) {
-        case 0x01: currentState = ABS_ON; break;
-        case 0x1B: currentState = REAR_ABS_OFF; break;
-        case 0x1D: currentState = ABS_OFF; break;
-        default: return; // Invalid state, do nothing
-    }
-    processAbsStateChange(currentState);
-    Serial.println("Restored last saved ABS state.");
+    processAbsStateChange(decodeAbsState(savedState));
 }
 
 void setup() {
     Serial.begin(115200);
     pinMode(CAN_INT_PIN, INPUT);
 
-    if (CAN.begin(MCP_ANY, CAN_500KBPS, MCP_8MHZ) == CAN_OK) {
-        Serial.println("MCP2515 Initialized Successfully!");
-    } else {
-        Serial.println("Error Initializing MCP2515...");
-        while (1);
+    if (CAN.begin(MCP_ANY, CAN_500KBPS, MCP_8MHZ) != CAN_OK ||
+        CAN.setMode(MCP_NORMAL) != CAN_OK) {
+        Serial.println("MCP2515 initialization failed. CAN disabled.");
+        return;
     }
-
-    CAN.setMode(MCP_NORMAL);
+    canReady = true;
+    Serial.println("MCP2515 Initialized Successfully!");
     restoreLastSavedState();
+    lastObservedStatus = lastState[5];
 }
 
 void loop() {
+    if (!canReady) return;
+
     expireButtonSequenceIfNeeded();
 
     if (!digitalRead(CAN_INT_PIN)) {
@@ -142,37 +153,40 @@ void loop() {
 
         if (CAN.readMsgBuf(&rxId, &len, rxBuf) == CAN_OK) {
             if (rxId == absId && hasAbsStateByte(len)) {
-                byte requiredByte = rxBuf[5];
-                byte currentByte = lastState[5];
-
-                // Check if the received value is 0x11 (binary 0100011)
-                if (requiredByte == 0x11) {
-                    Serial.println("Received 0100011 (0x11), sending last saved ABS state:");
-                    delay(3000); // Sleep for 3 seconds before sending
-                    restoreLastSavedState();
-                } else if (requiredByte != currentByte && requiredByte != 0x1A) {
-                    Serial.println("State has changed, updating EEPROM...");
-                    updateEepromIfChanged(rxBuf, sizeof(lastState));
-                    Serial.println(requiredByte, HEX);
-                    lastState[5] = requiredByte;
-                } else if (requiredByte == 0x1A){
-                  delay(1000);
-                  restoreLastSavedState();
+                byte status = rxBuf[5];
+                if (logNextStatus || status != lastObservedStatus) {
+                    Serial.print(millis());
+                    Serial.print(" ms ABS status 0x");
+                    Serial.println(status, HEX);
+                    logNextStatus = false;
                 }
-            } else if (rxId == absButton && len >= 1) {
-                buttonLastReceived = millis();
-                if (rxBuf[0] == 0x80) {
-                  buttonMsgCounter++;
-                  if (buttonMsgCounter > 50 && !buttonMsgSent) {
-                    processAbsStateChange(ABS_OFF);
-                    buttonMsgSent = true;
-                  }
-                } else if (rxBuf[0] == 0x00) {
-                  if (buttonMsgCounter > 0 && buttonMsgCounter <= 50 && !buttonMsgSent && lastState[5] != 0x00) {
-                    processAbsStateChange(REAR_ABS_OFF);
-                    buttonMsgSent = true;
-                  }
-                  resetButtonSequence();
+                if (status == 0x11 || status == 0x1A) {
+                    resetButtonSequence();
+                    delay(status == 0x11 ? 3000 : 1000);
+                    restoreLastSavedState();
+                    return;
+                }
+
+                // Restart markers must not clear the short-press guard on 0x00.
+                lastObservedStatus = status;
+                if (decodeAbsState(status) != ABS_UNKNOWN && status != lastState[5]) {
+                    // Only persist values that restoration can decode.
+                    updateEepromIfChanged(rxBuf, sizeof(lastState));
+                    memcpy(lastState, rxBuf, sizeof(lastState));
+                }
+            } else if (rxId == absButton) {
+                if (len >= 1 && rxBuf[0] == 0x80) {
+                    buttonLastReceived = millis();
+                    // Saturate until release so a held button cannot wrap or repeat.
+                    if (buttonMsgCounter < longPressCount && ++buttonMsgCounter == longPressCount) {
+                        processAbsStateChange(ABS_OFF);
+                    }
+                } else {
+                    if (len >= 1 && rxBuf[0] == 0x00 && buttonMsgCounter > 0 &&
+                        buttonMsgCounter < longPressCount && lastObservedStatus != 0x00) {
+                        processAbsStateChange(REAR_ABS_OFF);
+                    }
+                    resetButtonSequence();
                 }
             }
         }

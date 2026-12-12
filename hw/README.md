@@ -13,12 +13,18 @@ Both versions are described bellow:
 
 ### Used Arduino modules
 
-- [Step-down convertor (12V -> 7.6V/3A)](https://www.sparkfun.com/products/21255) &#8592; Converts battery voltage to voltage used by the components and controller. We want the output of the Step-Down to be between 7-8V, ideally 7.6V, as Arduino nano has its own voltage regulator. This will stabilize the voltage and current even if the battery will give more. 
-- [MCP2551 CAN Bus module](https://www.elektor.com/products/can-module-mcp2515) &#8592; CAN-bus receiver + tranceiver module used to intercept and manipulate the communication on the CAN bus itself via the OBD connector
+- Adjustable step-down converter for the Nano VIN supply.
+- [MCP2515 CAN module](https://www.elektor.com/products/can-module-mcp2515) with a CAN transceiver. The sketches assume an 8 MHz MCP2515 crystal.
 
 ### Connection Diagram
 
-![Connection Diagram](tenere700-abs-nano.png "Connection Diagram")
+**Check the power source first.** Owners report that the diagnostic connector can stay live with the ignition off ([#9](https://github.com/DKey96/T7-ABS-Dongle/issues/9), [#17](https://github.com/DKey96/T7-ABS-Dongle/issues/17)). This can drain the battery. Verify the pinout and switched power on your exact bike before using the diagram. If the connector stays live, use a suitably fused ignition-switched supply for the converter instead. The six-pin drawing does not establish a four-pin pinout.
+
+**Measure the converter output before connecting the Nano.** The diagram uses approximately **7.6 V at VIN**. The [classic Nano specifications](https://store.arduino.cc/products/arduino-nano) list a 7–12 V input range. Keep the converter output off the 5 V pin.
+
+![Nano and MCP2515 wiring with the converter set to about 7.6 V at VIN](tenere700-abs-nano.png)
+
+Diagram updated by [random1781 in issue #14](https://github.com/DKey96/T7-ABS-Dongle/issues/14).
 
 ## Custom Board
 
